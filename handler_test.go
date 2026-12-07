@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lmittmann/tint"
+	"github.com/Lunaclavis/tint"
 )
+
+const pathSep string = string(os.PathSeparator)
 
 func Example() {
 	w := os.Stderr
@@ -133,7 +135,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "val")
 			},
-			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:134 test key=val`,
+			Want: `Nov 10 23:00:00.000 INF tint` + pathSep + `handler_test.go:136 test key=val`,
 		},
 		{
 			Opts: &tint.Options{
@@ -317,7 +319,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "lvl", slog.LevelWarn)
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mlvl=\033[0mWARN",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mlvl=\033[0mWARN",
 		},
 		{
 			Opts: &tint.Options{
@@ -342,14 +344,14 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", tint.Attr(10, slog.String("key", "value")))
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2;92mkey=\033[22mvalue\033[0m",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2;92mkey=\033[22mvalue\033[0m",
 		},
 		{
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
 				l.Info("test", tint.Attr(226, slog.String("key", "value")))
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2;38;5;226mkey=\033[22mvalue\033[0m",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2;38;5;226mkey=\033[22mvalue\033[0m",
 		},
 		{
 			Opts: &tint.Options{
@@ -364,7 +366,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "value")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m \033[92mtest\033[0m \033[2mkey=\033[0mvalue",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m \033[92mtest\033[0m \033[2mkey=\033[0mvalue",
 		},
 		{
 			Opts: &tint.Options{
@@ -379,7 +381,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "value")
 			},
-			Want: "\033[2;92mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0mvalue",
+			Want: "\033[2;92mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mkey=\033[0mvalue",
 		},
 		{
 			Opts: &tint.Options{
@@ -394,7 +396,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "value")
 			},
-			Want: "\033[2;92mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0mvalue",
+			Want: "\033[2;92mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mkey=\033[0mvalue",
 		},
 		{
 			Opts: &tint.Options{
@@ -410,7 +412,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m \033[2;92mtint/handler_test.go:411\033[0m test",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m \033[2;92mtint" + pathSep + "handler_test.go:413\033[0m test",
 		},
 		{
 			Opts: &tint.Options{
@@ -540,7 +542,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test")
 			},
-			Want: `Nov 10 23:00:00.000 INF tint/handler_test.go:541 test`,
+			Want: `Nov 10 23:00:00.000 INF tint` + pathSep + `handler_test.go:543 test`,
 		},
 		{ // https://github.com/lmittmann/tint/issues/44
 			F: func(l *slog.Logger) {
@@ -561,28 +563,28 @@ var (
 		{ // https://github.com/lmittmann/tint/issues/59
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
-				l.Info("test", "color", "\033[92mgreen\033[0m")
+				l.Info("test", "color", "\033[96mgreen\033[0m")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mcolor=\033[0m\033[92mgreen\033[0m",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mcolor=\033[0m\033[96mgreen\033[0m",
 		},
 		{
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
-				l.Info("test", "color", "\033[92mgreen quoted\033[0m")
+				l.Info("test", "color", "\033[96mgreen quoted\033[0m")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mcolor=\033[0m\"\033[92mgreen quoted\033[0m\"",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mcolor=\033[0m\"\033[96mgreen quoted\033[0m\"",
 		},
 		{
 			Opts: &tint.Options{NoColor: true},
 			F: func(l *slog.Logger) {
-				l.Info("test", "color", "\033[92mgreen\033[0m")
+				l.Info("test", "color", "\033[96mgreen\033[0m")
 			},
 			Want: `Nov 10 23:00:00.000 INF test color=green`,
 		},
 		{
 			Opts: &tint.Options{NoColor: true},
 			F: func(l *slog.Logger) {
-				l.Info("test", "color", "\033[92mgreen quoted\033[0m")
+				l.Info("test", "color", "\033[96mgreen quoted\033[0m")
 			},
 			Want: `Nov 10 23:00:00.000 INF test color="green quoted"`,
 		},
@@ -617,7 +619,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", tint.Attr(10, slog.String("key", "val")))
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2;92mkey=\033[22mval\033[0m",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2;92mkey=\033[22mval\033[0m",
 		},
 		{
 			Opts: &tint.Options{
@@ -648,7 +650,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Debug("test")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[95mDBG\033[0m \033[2mtint/handler_test.go:649\033[0m test",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[95mDBG\033[0m \033[2mtint" + pathSep + "handler_test.go:651\033[0m test",
 		},
 		{ // https://github.com/lmittmann/tint/pull/103
 			Opts: &tint.Options{NoColor: true},
@@ -662,7 +664,7 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", tint.Attr(10, slog.Group("test", slog.String("key", "val"), tint.Err(errors.New("fail")))))
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2;92mtest.key=\033[22mval\033[0m \033[2;91mtest.err=\033[22mfail\033[0m",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2;92mtest.key=\033[22mval\033[0m \033[2;91mtest.err=\033[22mfail\033[0m",
 		},
 		{ // https://github.com/lmittmann/tint/pull/117
 			Opts: &tint.Options{
@@ -694,28 +696,28 @@ var (
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", `clear \x1b[2J`)
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m\"clear \\\\x1b[2J\"",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mkey=\033[0m\"clear \\\\x1b[2J\"",
 		},
 		{
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
 				l.Info("test", `k \x1b[2J`, "val")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2m\"k \\\\x1b[2J\"=\033[0mval",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2m\"k \\\\x1b[2J\"=\033[0mval",
 		},
 		{
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
-				l.Info("test", "key", "\033[92mclear \\x1b[2J\033[0m")
+				l.Info("test", "key", "\033[96mclear \\x1b[2J\033[0m")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m\"\033[92mclear \\\\x1b[2J\033[0m\"",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mkey=\033[0m\"\033[96mclear \\\\x1b[2J\033[0m\"",
 		},
 		{
 			Opts: &tint.Options{NoColor: false},
 			F: func(l *slog.Logger) {
 				l.Info("test", "key", "\033\033 \\\033 \"\\x1b\"\xff\033")
 			},
-			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[92mINF\033[0m test \033[2mkey=\033[0m\"\033\033 \\\\\033 \\\"\\\\x1b\\\"\\xff\033\"",
+			Want: "\033[2mNov 10 23:00:00.000\033[0m \033[96mINF\033[0m test \033[2mkey=\033[0m\"\\x1b\\x1b \\\\\\x1b \\\"\\\\x1b\\\"\\xff\\x1b\"",
 		},
 	}
 )

@@ -8,8 +8,8 @@ replacement for [slog.HandlerOptions].
 
 # Customize Attributes
 
-Options.ReplaceAttr can be used to alter or drop attributes. If set, it is
-called on each non-group attribute before it is logged.
+Options.ReplaceAttr can be used to alter or drop attributes.
+If set, it is called on each non-group attribute before it is logged.
 See [slog.HandlerOptions] for details.
 
 Create a new logger with a custom TRACE level:
@@ -109,24 +109,25 @@ import (
 
 const (
 	// ANSI modes
-	ansiEsc          = '\u001b'
-	ansiReset        = "\u001b[0m"
-	ansiFaint        = "\u001b[2m"
-	ansiResetFaint   = "\u001b[22m"
-	ansiBrightRed    = "\u001b[91m"
-	ansiBrightGreen  = "\u001b[92m"
-	ansiBrightYellow = "\u001b[93m"
+	ansiEsc          byte   = '\u001b'
+	ansiReset        string = "\u001b[0m"
+	ansiFaint        string = "\u001b[2m"
+	ansiResetFaint   string = "\u001b[22m"
+	ansiBrightRed    string = "\u001b[91m"
+	ansiBrightYellow string = "\u001b[93m"
+	ansiBrightBlue   string = "\u001b[94m"
+	ansiBrightCyan   string = "\u001b[96m"
 
-	errKey = "err"
+	errKey string = "err"
 
-	defaultLevel      = slog.LevelInfo
-	defaultTimeFormat = time.StampMilli
+	defaultLevel      slog.Level = slog.LevelInfo
+	defaultTimeFormat string     = time.StampMilli
 
 	noColor int16 = -1
 )
 
-// Options for a slog.Handler that writes tinted logs. A zero Options consists
-// entirely of default values.
+// Options for a slog.Handler that writes tinted logs.
+// A zero Options consists entirely of default values.
 //
 // Options can be used as a drop-in replacement for [slog.HandlerOptions].
 type Options struct {
@@ -140,48 +141,15 @@ type Options struct {
 	// See https://pkg.go.dev/log/slog#HandlerOptions for details.
 	ReplaceAttr func(groups []string, attr slog.Attr) slog.Attr
 
-	// Time format (Default: time.StampMilli)
+	// Time format (Default: RFC3339 format with milliseconds)
 	TimeFormat string
 
 	// Disable color (Default: false)
 	NoColor bool
 }
 
-func (o *Options) setDefaults() {
-	if o.Level == nil {
-		o.Level = defaultLevel
-	}
-	if o.TimeFormat == "" {
-		o.TimeFormat = defaultTimeFormat
-	}
-}
-
-// NewTextHandler creates a [slog.Handler] that writes tinted logs to Writer w,
-// using the given options. If opts is nil, the default options are used.
-func NewTextHandler(w io.Writer, opts *Options) slog.Handler {
-	h := &handler{
-		mu: &sync.Mutex{},
-		w:  w,
-	}
-	if opts != nil {
-		h.opts = *opts
-	}
-	h.opts.setDefaults()
-	return h
-}
-
-// NewHandler creates a [slog.Handler] that writes tinted logs to Writer w,
-// using the given options. If opts is nil, the default options are used.
-//
-// Deprecated: Use [NewTextHandler] instead.
-//
-//go:fix inline
-func NewHandler(w io.Writer, opts *Options) slog.Handler {
-	return NewTextHandler(w, opts)
-}
-
-// handler implements a [slog.Handler].
-type handler struct {
+// textHandler implements a [slog.Handler].
+type textHandler struct {
 	attrsPrefix string
 	groupPrefix string
 	groups      []string
@@ -192,25 +160,46 @@ type handler struct {
 	opts Options
 }
 
-func (h *handler) clone() *handler {
-	return &handler{
+// NewTextHandler creates a [slog.Handler] that writes tinted logs to Writer w,
+// using the given options. If opts is nil, the default options are used.
+func NewTextHandler(w io.Writer, opts *Options) slog.Handler {
+	var o Options
+	if opts != nil {
+		o = *opts
+	}
+	if o.Level == nil {
+		o.Level = defaultLevel
+	}
+	if o.TimeFormat == "" {
+		o.TimeFormat = defaultTimeFormat
+	}
+
+	return &textHandler{
+		mu:   &sync.Mutex{},
+		w:    w,
+		opts: o,
+	}
+}
+
+func (h *textHandler) clone() *textHandler {
+	return &textHandler{
 		attrsPrefix: h.attrsPrefix,
 		groupPrefix: h.groupPrefix,
-		groups:      h.groups,
+		groups:      slices.Clip(h.groups),
 		mu:          h.mu, // mutex shared among all clones of this handler
 		w:           h.w,
 		opts:        h.opts,
 	}
 }
 
-func (h *handler) Enabled(_ context.Context, level slog.Level) bool {
+func (h *textHandler) Enabled(_ context.Context, level slog.Level) bool {
 	return level >= h.opts.Level.Level()
 }
 
-func (h *handler) Handle(_ context.Context, r slog.Record) error {
+func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 	// get a buffer from the sync pool
 	buf := newBuffer()
-	defer buf.Free()
+	defer buf.release()
 
 	rep := h.opts.ReplaceAttr
 
@@ -218,17 +207,17 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	if !r.Time.IsZero() {
 		if rep == nil {
 			h.appendTintTime(buf, r.Time, noColor)
-			buf.WriteByte(' ')
+			buf.writeByte(' ')
 		} else {
 			val := r.Time.Round(0) // strip monotonic to match Attr behavior
-			if a := rep(nil /* groups */, slog.Time(slog.TimeKey, val)); a.Key != "" {
+			if a := rep(nil, slog.Time(slog.TimeKey, val)); a.Key != "" {
 				val, color := h.resolve(a.Value, noColor)
 				if val.Kind() == slog.KindTime {
 					h.appendTintTime(buf, val.Time(), color)
 				} else {
 					h.appendTintValue(buf, val, false, color, true)
 				}
-				buf.WriteByte(' ')
+				buf.writeByte(' ')
 			}
 		}
 	}
@@ -236,8 +225,8 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	// write level
 	if rep == nil {
 		h.appendTintLevel(buf, r.Level, noColor)
-		buf.WriteByte(' ')
-	} else if a := rep(nil /* groups */, slog.Any(slog.LevelKey, r.Level)); a.Key != "" {
+		buf.writeByte(' ')
+	} else if a := rep(nil, slog.Any(slog.LevelKey, r.Level)); a.Key != "" {
 		val, color := h.resolve(a.Value, noColor)
 		if val.Kind() == slog.KindAny {
 			if lvlVal, ok := val.Any().(slog.Level); ok {
@@ -248,7 +237,7 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 		} else {
 			h.appendTintValue(buf, val, false, color, false)
 		}
-		buf.WriteByte(' ')
+		buf.writeByte(' ')
 	}
 
 	// write source
@@ -260,46 +249,47 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 				if h.opts.NoColor {
 					appendSource(buf, f.File, f.Line)
 				} else {
-					buf.WriteString(ansiFaint)
+					buf.writeString(ansiFaint)
 					appendSource(buf, f.File, f.Line)
-					buf.WriteString(ansiReset)
+					buf.writeString(ansiReset)
 				}
-				buf.WriteByte(' ')
-			} else if a := rep(nil /* groups */, slog.Any(slog.SourceKey, &slog.Source{
+				buf.writeByte(' ')
+			} else if a := rep(nil, slog.Any(slog.SourceKey, &slog.Source{
 				Function: f.Function,
 				File:     f.File,
 				Line:     f.Line,
 			})); a.Key != "" {
 				val, color := h.resolve(a.Value, noColor)
 				h.appendTintValue(buf, val, false, color, true)
-				buf.WriteByte(' ')
+				buf.writeByte(' ')
 			}
 		}
 	}
 
 	// write message
 	if rep == nil {
-		buf.WriteString(r.Message)
-		buf.WriteByte(' ')
-	} else if a := rep(nil /* groups */, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
+		appendString(buf, r.Message, true, false)
+		buf.writeByte(' ')
+	} else if a := rep(nil, slog.String(slog.MessageKey, r.Message)); a.Key != "" {
 		val, color := h.resolve(a.Value, noColor)
 		h.appendTintValue(buf, val, false, color, false)
-		buf.WriteByte(' ')
+		buf.writeByte(' ')
 	}
 
 	// write handler attributes
 	if len(h.attrsPrefix) > 0 {
-		buf.WriteString(h.attrsPrefix)
+		buf.writeString(h.attrsPrefix)
 	}
 
 	// write attributes
+	groups := slices.Clip(h.groups)
 	r.Attrs(func(attr slog.Attr) bool {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
+		h.appendAttr(buf, attr, h.groupPrefix, groups, noColor)
 		return true
 	})
 
 	if len(*buf) == 0 {
-		buf.WriteByte('\n')
+		buf.writeByte('\n')
 	} else {
 		(*buf)[len(*buf)-1] = '\n' // replace last space with newline
 	}
@@ -311,63 +301,82 @@ func (h *handler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-func (h *handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+func (h *textHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	if len(attrs) == 0 {
 		return h
 	}
-	h2 := h.clone()
 
 	buf := newBuffer()
-	defer buf.Free()
+	defer buf.release()
+
+	buf.writeString(h.attrsPrefix)
+	l := len(*buf)
 
 	// write attributes to buffer
-	buf.WriteString(h.attrsPrefix)
+	groups := slices.Clip(h.groups)
 	for _, attr := range attrs {
-		h.appendAttr(buf, attr, h.groupPrefix, h.groups, noColor)
+		h.appendAttr(buf, attr, h.groupPrefix, groups, noColor)
 	}
-	h2.attrsPrefix = string(*buf)
-	return h2
+
+	if len(*buf) == l {
+		return h
+	}
+
+	c := h.clone()
+	c.attrsPrefix = string(*buf)
+	return c
 }
 
-func (h *handler) WithGroup(name string) slog.Handler {
+func (h *textHandler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	h2 := h.clone()
-	h2.groupPrefix += name + "."
+	c := h.clone()
+	c.groupPrefix += name + "."
 	if h.opts.ReplaceAttr != nil {
-		h2.groups = slices.Clip(append(h2.groups, name))
+		c.groups = append(c.groups, name)
 	}
-	return h2
+	return c
 }
 
-func (h *handler) appendTintTime(buf *buffer, t time.Time, color int16) {
+func (h *textHandler) appendTintTime(buf *buffer, t time.Time, color int16) {
 	if h.opts.NoColor {
-		*buf = t.AppendFormat(*buf, h.opts.TimeFormat)
+		h.appendTime(buf, t)
+		return
+	}
+
+	switch {
+	case color < 0:
+		buf.writeString(ansiFaint)
+	default:
+		appendSGR(buf, uint8(color), true)
+	}
+	h.appendTime(buf, t)
+	buf.writeString(ansiReset)
+}
+
+func (h *textHandler) appendTime(buf *buffer, t time.Time) {
+	if h.opts.TimeFormat == "" {
+		*buf = appendRFC3339Millis(*buf, t)
 	} else {
-		if color >= 0 {
-			appendAnsi(buf, uint8(color), true)
-		} else {
-			buf.WriteString(ansiFaint)
-		}
 		*buf = t.AppendFormat(*buf, h.opts.TimeFormat)
-		buf.WriteString(ansiReset)
 	}
 }
 
-func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
+func (h *textHandler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 	if !h.opts.NoColor {
 		if color >= 0 {
-			appendAnsi(buf, uint8(color), false)
+			appendSGR(buf, uint8(color), false)
 		} else {
 			switch {
 			case level < slog.LevelInfo:
+				buf.writeString(ansiBrightBlue)
 			case level < slog.LevelWarn:
-				buf.WriteString(ansiBrightGreen)
+				buf.writeString(ansiBrightCyan)
 			case level < slog.LevelError:
-				buf.WriteString(ansiBrightYellow)
+				buf.writeString(ansiBrightYellow)
 			default:
-				buf.WriteString(ansiBrightRed)
+				buf.writeString(ansiBrightRed)
 			}
 		}
 	}
@@ -375,27 +384,28 @@ func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 	var delta slog.Level
 	switch {
 	case level < slog.LevelInfo:
-		buf.WriteString("DBG")
+		buf.writeString("DBG")
 		delta = level - slog.LevelDebug
 	case level < slog.LevelWarn:
-		buf.WriteString("INF")
+		buf.writeString("INF")
 		delta = level - slog.LevelInfo
 	case level < slog.LevelError:
-		buf.WriteString("WRN")
+		buf.writeString("WRN")
 		delta = level - slog.LevelWarn
 	default:
-		buf.WriteString("ERR")
+		buf.writeString("ERR")
 		delta = level - slog.LevelError
 	}
-	if delta > 0 {
-		buf.WriteByte('+')
-	}
+
 	if delta != 0 {
+		if delta > 0 {
+			buf.writeByte('+')
+		}
 		*buf = strconv.AppendInt(*buf, int64(delta), 10)
 	}
 
-	if !h.opts.NoColor && (color >= 0 || level >= slog.LevelInfo) {
-		buf.WriteString(ansiReset)
+	if !h.opts.NoColor {
+		buf.writeString(ansiReset)
 	}
 }
 
@@ -404,20 +414,19 @@ func (h *handler) appendTintLevel(buf *buffer, level slog.Level, color int16) {
 func appendSource(buf *buffer, path string, line int) {
 	dir, file := filepath.Split(path)
 	dir = filepath.Base(dir)
-
 	if filepath.Separator != '/' || dir == "." || dir == "/" || file == "" || file == "." || file == ".." {
-		buf.WriteString(filepath.Join(dir, file))
+		buf.writeString(filepath.Join(dir, file))
 	} else {
 		// same as filepath.Join, but without allocating
-		buf.WriteString(dir)
-		buf.WriteByte('/')
-		buf.WriteString(file)
+		buf.writeString(dir)
+		buf.writeByte('/')
+		buf.writeString(file)
 	}
-	buf.WriteByte(':')
+	buf.writeByte(':')
 	*buf = strconv.AppendInt(*buf, int64(line), 10)
 }
 
-func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slog.Value, color int16) {
+func (h *textHandler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slog.Value, color int16) {
 	if !h.opts.NoColor && val.Kind() == slog.KindLogValuer {
 		if tintVal, ok := val.Any().(tintValue); ok {
 			return tintVal.Value.Resolve(), int16(tintVal.Color)
@@ -426,9 +435,10 @@ func (h *handler) resolve(val slog.Value, inheritedColor int16) (resolvedVal slo
 	return val.Resolve(), inheritedColor
 }
 
-func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, groups []string, color int16) {
+func (h *textHandler) appendAttr(buf *buffer, attr slog.Attr, prefix string, groups []string, color int16) {
 	attr.Value, color = h.resolve(attr.Value, color)
-	if rep := h.opts.ReplaceAttr; rep != nil && attr.Value.Kind() != slog.KindGroup {
+	rep := h.opts.ReplaceAttr
+	if rep != nil && attr.Value.Kind() != slog.KindGroup {
 		attr = rep(groups, attr)
 		attr.Value, color = h.resolve(attr.Value, color)
 	}
@@ -439,41 +449,73 @@ func (h *handler) appendAttr(buf *buffer, attr slog.Attr, groupsPrefix string, g
 
 	if attr.Value.Kind() == slog.KindGroup {
 		if attr.Key != "" {
-			groupsPrefix += attr.Key + "."
-			groups = append(groups, attr.Key)
+			prefix += attr.Key + "."
+			if rep != nil {
+				groups = append(groups, attr.Key)
+			}
 		}
 		for _, groupAttr := range attr.Value.Group() {
-			h.appendAttr(buf, groupAttr, groupsPrefix, groups, color)
+			h.appendAttr(buf, groupAttr, prefix, groups, color)
 		}
 		return
 	}
 
 	if h.opts.NoColor {
-		h.appendKey(buf, attr.Key, groupsPrefix)
+		h.appendKey(buf, attr.Key, prefix)
 		h.appendValue(buf, attr.Value, true)
 	} else {
 		if color >= 0 {
-			appendAnsi(buf, uint8(color), true)
-			h.appendKey(buf, attr.Key, groupsPrefix)
-			buf.WriteString(ansiResetFaint)
+			appendSGR(buf, uint8(color), true)
+			h.appendKey(buf, attr.Key, prefix)
+			buf.writeString(ansiResetFaint)
 			h.appendValue(buf, attr.Value, true)
-			buf.WriteString(ansiReset)
+			buf.writeString(ansiReset)
 		} else {
-			buf.WriteString(ansiFaint)
-			h.appendKey(buf, attr.Key, groupsPrefix)
-			buf.WriteString(ansiReset)
+			buf.writeString(ansiFaint)
+			h.appendKey(buf, attr.Key, prefix)
+			buf.writeString(ansiReset)
 			h.appendValue(buf, attr.Value, true)
 		}
 	}
-	buf.WriteByte(' ')
+	buf.writeByte(' ')
 }
 
-func (h *handler) appendKey(buf *buffer, key, groups string) {
-	appendString(buf, groups+key, true, !h.opts.NoColor)
-	buf.WriteByte('=')
+func (h *textHandler) appendKey(buf *buffer, key, prefix string) {
+	defer buf.writeByte('=')
+
+	color := !h.opts.NoColor
+	switch {
+	case prefix == "":
+		appendString(buf, key, true, color)
+		return
+	case color:
+		if shouldQuoting(prefix) || shouldQuoting(key) {
+			// prefix must end with '.'
+			appendQuotedString(buf, prefix)
+			i := len(*buf) - 2
+			*buf = (*buf)[:i]
+			appendQuotedString(buf, key)
+			(*buf)[i] = '.'
+			return
+		}
+	default:
+		var prefixEsc, keyEsc bool
+		prefix, prefixEsc = stripSGR(prefix)
+		key, keyEsc = stripSGR(key)
+		if prefixEsc || keyEsc || needsQuoting(prefix) || needsQuoting(key) {
+			// prefix must end with '.'
+			*buf = strconv.AppendQuote(*buf, prefix)
+			i := len(*buf) - 2
+			*buf = strconv.AppendQuote((*buf)[:i], key)
+			(*buf)[i] = '.'
+			return
+		}
+	}
+	buf.writeString(prefix)
+	buf.writeString(key)
 }
 
-func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
+func (h *textHandler) appendValue(buf *buffer, v slog.Value, quote bool) {
 	switch v.Kind() {
 	case slog.KindString:
 		appendString(buf, v.String(), quote, !h.opts.NoColor)
@@ -499,7 +541,7 @@ func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
 				//
 				// Adapted from the code in fmt/print.go.
 				if v := reflect.ValueOf(v.Any()); v.Kind() == reflect.Pointer && v.IsNil() {
-					buf.WriteString("<nil>")
+					buf.writeString("<nil>")
 					return
 				}
 
@@ -517,13 +559,18 @@ func (h *handler) appendValue(buf *buffer, v slog.Value, quote bool) {
 			}
 			appendString(buf, string(data), quote, !h.opts.NoColor)
 		case *slog.Source:
-			appendSource(buf, cv.File, cv.Line)
+			switch cv {
+			case nil:
+				buf.writeString("<nil>")
+			default:
+				appendSource(buf, cv.File, cv.Line)
+			}
 		default:
 			if bs, ok := byteSlice(cv); ok {
 				if quote {
 					*buf = strconv.AppendQuote(*buf, string(bs))
 				} else {
-					buf.Write(bs)
+					buf.write(bs)
 				}
 				break
 			}
@@ -549,18 +596,18 @@ func byteSlice(a any) ([]byte, bool) {
 	return nil, false
 }
 
-func (h *handler) appendTintValue(buf *buffer, val slog.Value, quote bool, color int16, faint bool) {
+func (h *textHandler) appendTintValue(buf *buffer, val slog.Value, quote bool, color int16, faint bool) {
 	if h.opts.NoColor {
 		h.appendValue(buf, val, quote)
 	} else {
 		if color >= 0 {
-			appendAnsi(buf, uint8(color), faint)
+			appendSGR(buf, uint8(color), faint)
 		} else if faint {
-			buf.WriteString(ansiFaint)
+			buf.writeString(ansiFaint)
 		}
 		h.appendValue(buf, val, quote)
 		if color >= 0 || faint {
-			buf.WriteString(ansiReset)
+			buf.writeString(ansiReset)
 		}
 	}
 }
@@ -579,101 +626,217 @@ func appendRFC3339Millis(b []byte, t time.Time) []byte {
 	return b
 }
 
-func appendAnsi(buf *buffer, color uint8, faint bool) {
-	buf.WriteString("\u001b[")
+func appendSGR(buf *buffer, color uint8, faint bool) {
+	buf.writeString("\u001b[")
 	if faint {
-		buf.WriteString("2;")
+		buf.writeString("2;")
 	}
-	if color < 8 {
+	switch {
+	case color < 8:
 		*buf = strconv.AppendUint(*buf, uint64(color)+30, 10)
-	} else if color < 16 {
+	case color < 16:
 		*buf = strconv.AppendUint(*buf, uint64(color)+82, 10)
-	} else {
-		buf.WriteString("38;5;")
+	default:
+		buf.writeString("38;5;")
 		*buf = strconv.AppendUint(*buf, uint64(color), 10)
 	}
-	buf.WriteByte('m')
+	buf.writeByte('m')
 }
 
 func appendString(buf *buffer, s string, quote, color bool) {
-	if quote && !color && strings.IndexByte(s, ansiEsc) >= 0 {
-		// trim ANSI escape sequences
-		var inEscape bool
-		s = cut(s, func(r rune) bool {
-			if r == ansiEsc {
-				inEscape = true
-			} else if inEscape && unicode.IsLetter(r) {
-				inEscape = false
-				return true
-			}
-
-			return inEscape
-		})
+	if !quote {
+		buf.writeString(s)
+		return
 	}
 
-	quote = quote && needsQuoting(s)
+	if color {
+		quote = shouldQuoting(s)
+	} else {
+		s, quote = stripSGR(s)
+		quote = quote || needsQuoting(s)
+	}
+
 	switch {
-	case color && quote:
-		n := len(*buf)
-		*buf = strconv.AppendQuote(*buf, s)
-		*buf = (*buf)[:n+unescapeAnsi((*buf)[n:])]
-	case !color && quote:
-		*buf = strconv.AppendQuote(*buf, s)
+	case !quote:
+		buf.writeString(s)
+	case color:
+		appendQuotedString(buf, s)
 	default:
-		buf.WriteString(s)
+		*buf = strconv.AppendQuote(*buf, s)
 	}
 }
 
-// unescapeAnsi replaces all `\x1b` escape sequences in the quoted string b with
-// the ANSI escape code in place and returns the new length of b. An escaped
-// backslash followed by the text "x1b" (`\\x1b`) is left as is.
-func unescapeAnsi(b []byte) int {
-	const esc = `\x1b`
-	r := bytes.Index(b, []byte(esc))
-	if r < 0 {
-		return len(b)
+// func appendQuotedString(buf *buffer, s string) {
+// 	var stack [128]byte
+// 	q := stack[:0]
+// 	buf.writeByte('"')
+// 	var i, k int
+// 	for {
+// 		j := strings.IndexByte(s[k:], ansiEsc)
+// 		if j < 0 {
+// 			q = strconv.AppendQuote(q[:0], s[i:])
+// 			buf.write(q[1:])
+// 			break
+// 		}
+// 		j += k
+// 		if k = indexSGREnd(s, j); k < 0 {
+// 			k = j + 1
+// 			continue
+// 		}
+// 		q = strconv.AppendQuote(q[:0], s[i:j])
+// 		buf.write(q[1 : len(q)-1])
+// 		buf.writeString(s[j:k])
+// 		i = k
+// 	}
+// }
+
+func appendQuotedString(buf *buffer, s string) {
+	n := len(*buf)
+	*buf = strconv.AppendQuote(*buf, s)
+	n++
+	*buf = (*buf)[:n+unescapeSGR((*buf)[n:])]
+}
+
+func unescapeSGR(b []byte) int {
+	l := len(b)
+	j := bytes.IndexByte(b, '\\')
+	if j < 0 {
+		return l
 	}
 
-	r = bytes.IndexByte(b, '\\')
-	w := r
-	for r < len(b) {
-		switch {
-		case b[r] != '\\':
-			b[w] = b[r]
-			r++
-			w++
-		case bytes.HasPrefix(b[r:], []byte(esc)):
+	i, w := j, j
+	for {
+		k := indexEscapedSGREnd(b, j)
+		if k < 0 {
+			k = j + 1
+			if k < l && b[k] == '\\' {
+				k++
+			}
+		} else {
+			w += copy(b[w:], b[i:j])
 			b[w] = ansiEsc
-			r += len(esc)
 			w++
-		default:
-			// copy the backslash together with the character it escapes
-			b[w], b[w+1] = b[r], b[r+1]
-			r += 2
-			w += 2
+			i = j + 4 // len(esc)
+			w += copy(b[w:], b[i:k])
+			i = k
 		}
+		j = bytes.IndexByte(b[k:], '\\')
+		if j < 0 {
+			w += copy(b[w:], b[i:])
+			return w
+		}
+		j += k
 	}
-	return w
 }
 
-func cut(s string, f func(r rune) bool) string {
-	res := make([]byte, 0, len(s))
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if !f(r) {
-			res = append(res, s[i:i+size]...)
-		}
-		i += size
+func indexEscapedSGREnd(b []byte, i int) int {
+	l := len(b)
+	i++
+	if i+4 > l || b[i] != 'x' || b[i+1] != '1' || b[i+2] != 'b' || b[i+3] != '[' {
+		return -1
 	}
-	return string(res)
+	i += 4
+	for i < l && b[i] >= 0x30 && b[i] <= 0x3B {
+		i++
+	}
+	if i < l && b[i] == 'm' {
+		return i + 1
+	}
+	return -1
 }
 
-// Copied from log/slog/text_handler.go.
-func needsQuoting(s string) bool {
-	if len(s) == 0 {
+func stripSGR(s string) (string, bool) {
+	j := strings.IndexByte(s, ansiEsc)
+	if j < 0 {
+		return s, false
+	}
+
+	var escRemains bool
+	var buf strings.Builder
+	l := len(s)
+	buf.Grow(l)
+
+	var i int
+	for {
+		k := indexSGREnd(s, j)
+		if k < 0 {
+			escRemains = true
+			k = j + 1
+		} else {
+			buf.WriteString(s[i:j])
+			i = k
+		}
+		j = strings.IndexByte(s[k:], ansiEsc)
+		if j < 0 {
+			buf.WriteString(s[i:])
+			break
+		}
+		j += k
+	}
+
+	if buf.Len() == l {
+		return s, escRemains
+	}
+	return buf.String(), escRemains
+}
+
+func shouldQuoting(s string) bool {
+	l := len(s)
+	if l == 0 {
 		return true
 	}
-	for i := 0; i < len(s); {
+	j := strings.IndexByte(s, ansiEsc)
+	if j < 0 {
+		return needsQuoting(s)
+	}
+
+	var visible bool
+	var i int
+	for {
+		if i != j {
+			visible = true
+			if needsQuoting(s[i:j]) {
+				return true
+			}
+		}
+		k := indexSGREnd(s, j)
+		if k < 0 {
+			return true
+		}
+		if i = k; i >= l {
+			return !visible
+		}
+		j = strings.IndexByte(s[i:], ansiEsc)
+		if j < 0 {
+			return needsQuoting(s[i:])
+		}
+		j += i
+	}
+}
+
+func indexSGREnd(s string, esc int) int {
+	l := len(s)
+	i := esc + 1
+	if i >= l || s[i] != '[' {
+		return -1
+	}
+	i++
+	for i < l && s[i] >= 0x30 && s[i] <= 0x3B {
+		i++
+	}
+	if i < l && s[i] == 'm' {
+		return i + 1
+	}
+	return -1
+}
+
+// Modified from log/slog/text_handler.go.
+func needsQuoting(s string) bool {
+	l := len(s)
+	if l == 0 {
+		return true
+	}
+	for i := 0; i < l; {
 		b := s[i]
 		if b < utf8.RuneSelf {
 			// Quote anything except a backslash that would need quoting in a
@@ -693,9 +856,7 @@ func needsQuoting(s string) bool {
 	return false
 }
 
-// Copied from log/slog/json_handler.go.
-//
-// safeSet is extended by the ANSI escape code "\u001b".
+// Copied from encoding/json/tables.go.
 var safeSet = [utf8.RuneSelf]bool{
 	' ':      true,
 	'!':      true,
@@ -793,7 +954,6 @@ var safeSet = [utf8.RuneSelf]bool{
 	'}':      true,
 	'~':      true,
 	'\u007f': true,
-	'\u001b': true,
 }
 
 type tintValue struct {
@@ -806,8 +966,8 @@ func (v tintValue) LogValue() slog.Value {
 	return v.Value
 }
 
-// Err returns a tinted (colorized) [slog.Attr] that will be written in red color
-// by the [tint.Handler]. When used with any other [slog.Handler], it behaves as
+// Err returns a tinted (colorized) [slog.Attr] that will be written in red color.
+// When used with any other [slog.Handler], it behaves as
 //
 //	slog.Any("err", err)
 func Err(err error) slog.Attr {
@@ -815,7 +975,7 @@ func Err(err error) slog.Attr {
 }
 
 // Attr returns a tinted (colorized) [slog.Attr] that will be written in the
-// specified color by the [tint.Handler]. When used with any other [slog.Handler], it behaves as a
+// specified color. When used with any other [slog.Handler], it behaves as a
 // plain [slog.Attr].
 //
 // Use the uint8 color value to specify the color of the attribute:
